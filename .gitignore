@@ -1,0 +1,16 @@
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
+
+out/
+out-test/
+*.class
+*.jar
+*.log
+.env*
+
+data/notifications/
+.firecrawl/
