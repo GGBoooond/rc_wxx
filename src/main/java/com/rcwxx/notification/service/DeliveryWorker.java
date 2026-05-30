@@ -3,6 +3,7 @@ package com.rcwxx.notification.service;
 import com.rcwxx.notification.delivery.HttpNotificationClient;
 import com.rcwxx.notification.delivery.HttpNotificationClient.DeliveryResult;
 import com.rcwxx.notification.domain.DeliveryAttempt;
+import com.rcwxx.notification.domain.DeliveryStatus;
 import com.rcwxx.notification.domain.NotificationRequest;
 import com.rcwxx.notification.storage.NotificationStore;
 
@@ -34,6 +35,17 @@ public class DeliveryWorker implements AutoCloseable {
         Instant now = clock.instant();
         int processed = 0;
         for (NotificationRequest notification : store.findDue(now)) {
+            if (notification.status() == DeliveryStatus.MANUALLY_HANDLED
+                    || notification.status() == DeliveryStatus.FINAL_FAILED
+                    || notification.status() == DeliveryStatus.DELIVERED) {
+                continue;
+            }
+            if (retryPolicy.isPastRetryDeadline(notification, now)) {
+                notification.markFinalFailure(now, "retry deadline exceeded");
+                store.update(notification);
+                processed++;
+                continue;
+            }
             process(notification, now);
             processed++;
         }
@@ -86,7 +98,7 @@ public class DeliveryWorker implements AutoCloseable {
         }
 
         String reason = result.failureReason() == null ? "delivery failed" : result.failureReason();
-        if (retryPolicy.isLastAllowedAttempt(notification)) {
+        if (retryPolicy.isLastAllowedAttempt(notification, finishedAt)) {
             notification.markFinalFailure(finishedAt, reason);
         } else {
             notification.markRetryableFailure(finishedAt, reason, retryPolicy.nextAttemptAt(notification, finishedAt));

@@ -27,6 +27,7 @@ tests=(
   com.rcwxx.notification.RetryPolicyTest
   com.rcwxx.notification.RestartRecoveryTest
   com.rcwxx.notification.NotificationQueryTest
+  com.rcwxx.notification.ManualResolutionTest
 )
 
 for test in "${tests[@]}"; do

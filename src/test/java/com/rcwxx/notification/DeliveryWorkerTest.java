@@ -37,6 +37,34 @@ public class DeliveryWorkerTest {
         assert afterSecond.status() == DeliveryStatus.DELIVERED;
         assert afterSecond.attemptCount() == 2;
         assert store.attemptsFor(notification.id()).size() == 2;
+
+        testTenthFailureFinalFailed();
+    }
+
+    private static void testTenthFailureFinalFailed() throws Exception {
+        FileNotificationStore store = new FileNotificationStore(TestSupport.tempDir("worker-final"));
+        NotificationService service = TestSupport.service(store);
+        String json = TestSupport.submitJson("http://example.test/notify")
+                .replace("\"maxAttempts\":3", "\"maxAttempts\":10")
+                .replace("\"retryDelaySeconds\":1", "\"retryDelaySeconds\":1");
+        NotificationRequest notification = service.submitJson(json).notification();
+        DeliveryWorker worker = new DeliveryWorker(
+                store,
+                new AlwaysFailClient(),
+                new ImmediateRetryPolicy(),
+                Clock.fixed(Instant.parse("2026-05-29T08:00:00Z"), ZoneOffset.UTC),
+                Duration.ofMillis(10));
+
+        for (int i = 0; i < 9; i++) {
+            worker.processOnce();
+            NotificationRequest current = store.findById(notification.id()).orElseThrow(AssertionError::new);
+            assert current.status() == DeliveryStatus.PENDING : "attempt " + (i + 1);
+        }
+        worker.processOnce();
+        NotificationRequest failed = store.findById(notification.id()).orElseThrow(AssertionError::new);
+        assert failed.status() == DeliveryStatus.FINAL_FAILED;
+        assert failed.attemptCount() == 10;
+        assert store.attemptsFor(notification.id()).size() == 10;
     }
 
     private static class CountingClient extends HttpNotificationClient {
@@ -49,6 +77,13 @@ public class DeliveryWorkerTest {
                 return DeliveryResult.failure(500, "HTTP status 500");
             }
             return DeliveryResult.success(200);
+        }
+    }
+
+    private static class AlwaysFailClient extends HttpNotificationClient {
+        @Override
+        public DeliveryResult send(NotificationRequest notification) {
+            return DeliveryResult.failure(503, "HTTP status 503");
         }
     }
 

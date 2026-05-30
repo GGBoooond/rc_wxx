@@ -3,7 +3,10 @@ package com.rcwxx.notification.api;
 import com.rcwxx.notification.domain.DeliveryStatus;
 import com.rcwxx.notification.domain.NotificationRequest;
 import com.rcwxx.notification.service.NotificationService;
+import com.rcwxx.notification.service.NotificationService.ForbiddenOperatorException;
 import com.rcwxx.notification.service.NotificationService.InvalidNotificationException;
+import com.rcwxx.notification.service.NotificationService.InvalidStateException;
+import com.rcwxx.notification.service.NotificationService.NotificationNotFoundException;
 import com.rcwxx.notification.service.NotificationService.SubmissionResult;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -15,6 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -65,13 +69,32 @@ public class NotificationHttpServer {
                 handleList(exchange);
                 return;
             }
-            if ("GET".equals(method) && path.startsWith("/notifications/")) {
-                handleGet(exchange, path.substring("/notifications/".length()));
-                return;
+            if (path.startsWith("/notifications/")) {
+                String remainder = path.substring("/notifications/".length());
+                if ("GET".equals(method) && !remainder.contains("/")) {
+                    handleGet(exchange, remainder);
+                    return;
+                }
+                if ("POST".equals(method) && remainder.endsWith("/manual-retry")) {
+                    String id = remainder.substring(0, remainder.length() - "/manual-retry".length());
+                    handleManualRetry(exchange, id);
+                    return;
+                }
+                if ("POST".equals(method) && remainder.endsWith("/mark-handled")) {
+                    String id = remainder.substring(0, remainder.length() - "/mark-handled".length());
+                    handleMarkHandled(exchange, id);
+                    return;
+                }
             }
             send(exchange, 404, jsonCodec.errorResponse("route not found"));
         } catch (InvalidNotificationException exception) {
             send(exchange, 400, jsonCodec.errorResponse(exception.getMessage()));
+        } catch (ForbiddenOperatorException exception) {
+            send(exchange, 403, jsonCodec.errorResponse(exception.getMessage()));
+        } catch (NotificationNotFoundException exception) {
+            send(exchange, 404, jsonCodec.errorResponse(exception.getMessage()));
+        } catch (InvalidStateException exception) {
+            send(exchange, 409, jsonCodec.errorResponse(exception.getMessage()));
         } catch (IllegalArgumentException exception) {
             send(exchange, 400, jsonCodec.errorResponse(exception.getMessage()));
         } catch (Exception exception) {
@@ -101,7 +124,38 @@ public class NotificationHttpServer {
         if (query.containsKey("status") && !isBlank(query.get("status"))) {
             status = DeliveryStatus.valueOf(query.get("status"));
         }
-        send(exchange, 200, jsonCodec.notificationList(service.list(status, query.get("supplierId"))));
+        Instant createdFrom = parseInstant(query.get("createdFrom"));
+        Instant createdTo = parseInstant(query.get("createdTo"));
+        send(exchange, 200, jsonCodec.notificationList(service.list(
+                status,
+                query.get("supplierId"),
+                query.get("businessReferenceId"),
+                createdFrom,
+                createdTo)));
+    }
+
+    private void handleManualRetry(HttpExchange exchange, String rawId) throws IOException {
+        String id = URLDecoder.decode(rawId, StandardCharsets.UTF_8.name());
+        String body = readBody(exchange.getRequestBody());
+        String reason = jsonCodec.parseManualReason(body);
+        NotificationRequest notification = service.manualRetry(
+                id,
+                exchange.getRequestHeaders().getFirst("X-Operator-Role"),
+                exchange.getRequestHeaders().getFirst("X-Operator-Id"),
+                reason);
+        send(exchange, 200, jsonCodec.notificationStatus(notification));
+    }
+
+    private void handleMarkHandled(HttpExchange exchange, String rawId) throws IOException {
+        String id = URLDecoder.decode(rawId, StandardCharsets.UTF_8.name());
+        String body = readBody(exchange.getRequestBody());
+        String reason = jsonCodec.parseManualReason(body);
+        NotificationRequest notification = service.markHandled(
+                id,
+                exchange.getRequestHeaders().getFirst("X-Operator-Role"),
+                exchange.getRequestHeaders().getFirst("X-Operator-Id"),
+                reason);
+        send(exchange, 200, jsonCodec.notificationStatus(notification));
     }
 
     private String readBody(InputStream inputStream) throws IOException {
@@ -126,6 +180,13 @@ public class NotificationHttpServer {
             result.put(key, value);
         }
         return result;
+    }
+
+    private Instant parseInstant(String value) {
+        if (isBlank(value)) {
+            return null;
+        }
+        return Instant.parse(value);
     }
 
     private String decode(String value) {

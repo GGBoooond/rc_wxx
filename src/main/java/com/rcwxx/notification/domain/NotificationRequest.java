@@ -20,6 +20,7 @@ public class NotificationRequest {
     private Instant lastAttemptAt;
     private int attemptCount;
     private final int maxAttempts;
+    private Instant retryDeadlineAt;
     private final int retryDelaySeconds;
     private String latestFailureReason;
 
@@ -38,6 +39,7 @@ public class NotificationRequest {
             Instant lastAttemptAt,
             int attemptCount,
             int maxAttempts,
+            Instant retryDeadlineAt,
             int retryDelaySeconds,
             String latestFailureReason) {
         this.id = Objects.requireNonNull(id, "id");
@@ -54,6 +56,7 @@ public class NotificationRequest {
         this.lastAttemptAt = lastAttemptAt;
         this.attemptCount = attemptCount;
         this.maxAttempts = maxAttempts;
+        this.retryDeadlineAt = retryDeadlineAt;
         this.retryDelaySeconds = retryDelaySeconds;
         this.latestFailureReason = latestFailureReason;
     }
@@ -114,6 +117,10 @@ public class NotificationRequest {
         return maxAttempts;
     }
 
+    public Instant retryDeadlineAt() {
+        return retryDeadlineAt;
+    }
+
     public int retryDelaySeconds() {
         return retryDelaySeconds;
     }
@@ -159,5 +166,25 @@ public class NotificationRequest {
         this.attemptCount++;
         this.latestFailureReason = reason;
         this.nextAttemptAt = null;
+    }
+
+    public void markManuallyHandled(Instant now) {
+        this.status = DeliveryStatus.MANUALLY_HANDLED;
+        this.updatedAt = now;
+        this.nextAttemptAt = null;
+    }
+
+    public void markManualRetry(Instant now) {
+        this.status = DeliveryStatus.PENDING;
+        this.updatedAt = now;
+        this.nextAttemptAt = now;
+    }
+
+    public boolean isPastRetryDeadline(Instant now) {
+        return retryDeadlineAt != null && !now.isBefore(retryDeadlineAt);
+    }
+
+    public boolean hasReachedAttemptLimit() {
+        return attemptCount >= maxAttempts;
     }
 }

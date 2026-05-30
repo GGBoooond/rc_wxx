@@ -2,8 +2,10 @@ package com.rcwxx.notification.api;
 
 import com.rcwxx.notification.domain.DeliveryAttempt;
 import com.rcwxx.notification.domain.DeliveryStatus;
+import com.rcwxx.notification.domain.ManualResolution;
 import com.rcwxx.notification.domain.NotificationRequest;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,11 +13,17 @@ import java.util.List;
 import java.util.Map;
 
 public class JsonCodec {
-    private static final int DEFAULT_MAX_ATTEMPTS = 3;
+    public static final int DEFAULT_MAX_ATTEMPTS = 10;
     private static final int DEFAULT_RETRY_DELAY_SECONDS = 30;
+    private static final Duration DEFAULT_RETRY_WINDOW = Duration.ofHours(24);
 
     public NotificationRequest parseSubmitRequest(String json, String id, Instant now) {
         Map<String, Object> object = new Parser(json).parseObject();
+        int maxAttempts = intValue(object.get("maxAttempts"), DEFAULT_MAX_ATTEMPTS);
+        Instant retryDeadlineAt = instantValue(object.get("retryDeadlineAt"));
+        if (retryDeadlineAt == null) {
+            retryDeadlineAt = now.plus(DEFAULT_RETRY_WINDOW);
+        }
         return new NotificationRequest(
                 id,
                 stringValue(object.get("supplierId")),
@@ -30,9 +38,19 @@ public class JsonCodec {
                 now,
                 null,
                 0,
-                intValue(object.get("maxAttempts"), DEFAULT_MAX_ATTEMPTS),
+                maxAttempts,
+                retryDeadlineAt,
                 intValue(object.get("retryDelaySeconds"), DEFAULT_RETRY_DELAY_SECONDS),
                 null);
+    }
+
+    public String parseManualReason(String json) {
+        Map<String, Object> object = new Parser(json).parseObject();
+        String reason = stringValue(object.get("reason"));
+        if (reason == null || reason.trim().isEmpty()) {
+            throw new IllegalArgumentException("reason is required");
+        }
+        return reason.trim();
     }
 
     public String submitResponse(NotificationRequest notification, boolean duplicate) {
@@ -68,8 +86,10 @@ public class JsonCodec {
         field(builder, "businessReferenceId", notification.businessReferenceId());
         field(builder, "status", notification.status().name());
         numberField(builder, "attemptCount", notification.attemptCount());
+        numberField(builder, "maxAttempts", notification.maxAttempts());
         instantField(builder, "lastAttemptAt", notification.lastAttemptAt());
         instantField(builder, "nextAttemptAt", notification.nextAttemptAt());
+        instantField(builder, "retryDeadlineAt", notification.retryDeadlineAt());
         nullableField(builder, "latestFailureReason", notification.latestFailureReason());
         instantField(builder, "createdAt", notification.createdAt());
         instantField(builder, "updatedAt", notification.updatedAt());
@@ -95,6 +115,7 @@ public class JsonCodec {
         instantField(builder, "lastAttemptAt", notification.lastAttemptAt());
         numberField(builder, "attemptCount", notification.attemptCount());
         numberField(builder, "maxAttempts", notification.maxAttempts());
+        instantField(builder, "retryDeadlineAt", notification.retryDeadlineAt());
         numberField(builder, "retryDelaySeconds", notification.retryDelaySeconds());
         nullableField(builder, "latestFailureReason", notification.latestFailureReason());
         trimTrailingComma(builder);
@@ -104,6 +125,11 @@ public class JsonCodec {
 
     public NotificationRequest parseNotificationLine(String json) {
         Map<String, Object> object = new Parser(json).parseObject();
+        Instant createdAt = instantValue(object.get("createdAt"));
+        Instant retryDeadlineAt = instantValue(object.get("retryDeadlineAt"));
+        if (retryDeadlineAt == null && createdAt != null) {
+            retryDeadlineAt = createdAt.plus(DEFAULT_RETRY_WINDOW);
+        }
         return new NotificationRequest(
                 stringValue(object.get("id")),
                 stringValue(object.get("supplierId")),
@@ -113,14 +139,40 @@ public class JsonCodec {
                 stringMap(object.get("headers")),
                 stringValue(object.get("body")),
                 DeliveryStatus.valueOf(stringValue(object.get("status"))),
-                instantValue(object.get("createdAt")),
+                createdAt,
                 instantValue(object.get("updatedAt")),
                 instantValue(object.get("nextAttemptAt")),
                 instantValue(object.get("lastAttemptAt")),
                 intValue(object.get("attemptCount"), 0),
                 intValue(object.get("maxAttempts"), DEFAULT_MAX_ATTEMPTS),
+                retryDeadlineAt,
                 intValue(object.get("retryDelaySeconds"), DEFAULT_RETRY_DELAY_SECONDS),
                 stringValue(object.get("latestFailureReason")));
+    }
+
+    public String manualResolutionLine(ManualResolution resolution) {
+        StringBuilder builder = new StringBuilder();
+        builder.append('{');
+        field(builder, "id", resolution.id());
+        field(builder, "notificationId", resolution.notificationId());
+        field(builder, "operator", resolution.operator());
+        field(builder, "action", resolution.action());
+        field(builder, "reason", resolution.reason());
+        instantField(builder, "createdAt", resolution.createdAt());
+        trimTrailingComma(builder);
+        builder.append('}');
+        return builder.toString();
+    }
+
+    public ManualResolution parseManualResolutionLine(String json) {
+        Map<String, Object> object = new Parser(json).parseObject();
+        return new ManualResolution(
+                stringValue(object.get("id")),
+                stringValue(object.get("notificationId")),
+                stringValue(object.get("operator")),
+                stringValue(object.get("action")),
+                stringValue(object.get("reason")),
+                instantValue(object.get("createdAt")));
     }
 
     public String attemptLine(DeliveryAttempt attempt) {

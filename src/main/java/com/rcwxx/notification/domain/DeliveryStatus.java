@@ -5,5 +5,6 @@ public enum DeliveryStatus {
     PENDING,
     DELIVERING,
     DELIVERED,
-    FINAL_FAILED
+    FINAL_FAILED,
+    MANUALLY_HANDLED
 }

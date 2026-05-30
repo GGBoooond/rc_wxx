@@ -41,6 +41,38 @@ final class TestSupport {
                 + "}";
     }
 
+    static String submitJsonWithDefaults(String targetUrl) {
+        return "{"
+                + "\"supplierId\":\"crm\","
+                + "\"businessReferenceId\":\"subscription-1\","
+                + "\"targetUrl\":\"" + targetUrl + "\","
+                + "\"method\":\"POST\","
+                + "\"headers\":{\"Content-Type\":\"application/json\"},"
+                + "\"body\":\"{\\\"ok\\\":true}\","
+                + "\"retryDelaySeconds\":1"
+                + "}";
+    }
+
+    static HttpResult requestWithHeaders(String method, String url, String body, String... headers) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(3000);
+        connection.setReadTimeout(3000);
+        for (int i = 0; i + 1 < headers.length; i += 2) {
+            connection.setRequestProperty(headers[i], headers[i + 1]);
+        }
+        if (body != null) {
+            connection.setDoOutput(true);
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            connection.setRequestProperty("Content-Type", "application/json");
+            connection.setFixedLengthStreamingMode(bytes.length);
+            connection.getOutputStream().write(bytes);
+        }
+        int status = connection.getResponseCode();
+        byte[] response = readAll(status >= 400 ? connection.getErrorStream() : connection.getInputStream());
+        return new HttpResult(status, new String(response, StandardCharsets.UTF_8));
+    }
+
     static HttpResult request(String method, String url, String body) throws IOException {
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setRequestMethod(method);

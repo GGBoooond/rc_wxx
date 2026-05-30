@@ -1,0 +1,244 @@
+openapi: 3.0.3
+info:
+  title: 通知可靠性优化接口
+  version: 2.0.0
+paths:
+  /notifications:
+    get:
+      summary: 查询通知列表
+      operationId: listNotifications
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/DeliveryStatus'
+        - name: supplierId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: businessReferenceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: createdFrom
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: createdTo
+          in: query
+          required: false
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: 匹配条件的通知列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationStatus'
+  /notifications/{id}:
+    get:
+      summary: 查询单条通知状态
+      operationId: getNotificationStatus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 通知状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationStatus'
+        '404':
+          description: 通知不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /notifications/{id}/manual-retry:
+    post:
+      summary: 负责人重新触发最终失败通知
+      operationId: manualRetryNotification
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Operator-Role
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: [operator, developer]
+        - name: X-Operator-Id
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualResolutionRequest'
+      responses:
+        '200':
+          description: 通知已重新进入待投递状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationStatus'
+        '403':
+          description: 当前调用方不能执行人工补救
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 通知不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 当前通知状态不能人工重试
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /notifications/{id}/mark-handled:
+    post:
+      summary: 负责人标记最终失败通知已人工处理
+      operationId: markNotificationHandled
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Operator-Role
+          in: header
+          required: true
+          schema:
+            type: string
+            enum: [operator, developer]
+        - name: X-Operator-Id
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualResolutionRequest'
+      responses:
+        '200':
+          description: 通知已标记为人工处理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationStatus'
+        '403':
+          description: 当前调用方不能执行人工补救
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: 通知不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: 当前通知状态不能标记处理
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  schemas:
+    ManualResolutionRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          example: 供应商配置已修复，重新投递
+    NotificationStatus:
+      type: object
+      required:
+        - id
+        - supplierId
+        - businessReferenceId
+        - status
+        - attemptCount
+        - maxAttempts
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+        supplierId:
+          type: string
+        businessReferenceId:
+          type: string
+        status:
+          $ref: '#/components/schemas/DeliveryStatus'
+        attemptCount:
+          type: integer
+        maxAttempts:
+          type: integer
+          example: 10
+        lastAttemptAt:
+          type: string
+          format: date-time
+        nextAttemptAt:
+          type: string
+          format: date-time
+        retryDeadlineAt:
+          type: string
+          format: date-time
+        latestFailureReason:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    DeliveryStatus:
+      type: string
+      enum:
+        - ACCEPTED
+        - PENDING
+        - DELIVERING
+        - DELIVERED
+        - FINAL_FAILED
+        - MANUALLY_HANDLED
+    ErrorResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string

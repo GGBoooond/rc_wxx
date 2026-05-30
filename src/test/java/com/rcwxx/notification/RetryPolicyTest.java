@@ -1,43 +1,34 @@
 package com.rcwxx.notification;
 
-import com.rcwxx.notification.delivery.HttpNotificationClient;
-import com.rcwxx.notification.domain.DeliveryStatus;
 import com.rcwxx.notification.domain.NotificationRequest;
-import com.rcwxx.notification.service.DeliveryWorker;
-import com.rcwxx.notification.service.NotificationService;
 import com.rcwxx.notification.service.RetryPolicy;
-import com.rcwxx.notification.storage.FileNotificationStore;
 
-import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneOffset;
 
 public class RetryPolicyTest {
     public static void main(String[] args) throws Exception {
-        FileNotificationStore store = new FileNotificationStore(TestSupport.tempDir("retry"));
-        NotificationService service = TestSupport.service(store);
-        NotificationRequest notification = service.submitJson(
-                TestSupport.submitJson("http://example.test/notify").replace("\"maxAttempts\":3", "\"maxAttempts\":1"))
-                .notification();
-        DeliveryWorker worker = new DeliveryWorker(
-                store,
-                new AlwaysFailClient(),
-                new RetryPolicy(),
-                Clock.fixed(Instant.parse("2026-05-29T08:00:00Z"), ZoneOffset.UTC),
-                Duration.ofMillis(10));
+        RetryPolicy policy = new RetryPolicy();
+        Instant createdAt = Instant.parse("2026-05-29T08:00:00Z");
+        Instant deadline = createdAt.plusSeconds(24 * 3600);
 
-        worker.processOnce();
-        NotificationRequest failed = store.findById(notification.id()).orElseThrow(AssertionError::new);
-        assert failed.status() == DeliveryStatus.FINAL_FAILED;
-        assert failed.attemptCount() == 1;
-        assert failed.latestFailureReason().contains("HTTP status 503");
-    }
+        NotificationRequest lastAttempt = new NotificationRequest(
+                "n-1", "crm", "ref-1", "http://example.test/notify", "POST",
+                null, "{}", com.rcwxx.notification.domain.DeliveryStatus.PENDING,
+                createdAt, createdAt, createdAt, null, 9, 10, deadline, 30, "failed");
+        assert policy.isLastAllowedAttempt(lastAttempt, createdAt);
 
-    private static class AlwaysFailClient extends HttpNotificationClient {
-        @Override
-        public DeliveryResult send(NotificationRequest notification) {
-            return DeliveryResult.failure(503, "HTTP status 503");
-        }
+        NotificationRequest beforeDeadline = new NotificationRequest(
+                "n-2", "crm", "ref-2", "http://example.test/notify", "POST",
+                null, "{}", com.rcwxx.notification.domain.DeliveryStatus.PENDING,
+                createdAt, createdAt, createdAt, null, 1, 10, deadline, 30, "failed");
+        assert !policy.isLastAllowedAttempt(beforeDeadline, createdAt);
+
+        NotificationRequest pastDeadline = new NotificationRequest(
+                "n-3", "crm", "ref-3", "http://example.test/notify", "POST",
+                null, "{}", com.rcwxx.notification.domain.DeliveryStatus.PENDING,
+                createdAt, createdAt, createdAt, null, 1, 10, deadline, 30, "failed");
+        Instant afterDeadline = deadline.plusSeconds(1);
+        assert policy.isLastAllowedAttempt(pastDeadline, afterDeadline);
+        assert !policy.shouldRetry(pastDeadline, afterDeadline);
     }
 }

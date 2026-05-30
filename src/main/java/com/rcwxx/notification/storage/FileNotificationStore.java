@@ -3,6 +3,7 @@ package com.rcwxx.notification.storage;
 import com.rcwxx.notification.api.JsonCodec;
 import com.rcwxx.notification.domain.DeliveryAttempt;
 import com.rcwxx.notification.domain.DeliveryStatus;
+import com.rcwxx.notification.domain.ManualResolution;
 import com.rcwxx.notification.domain.NotificationRequest;
 
 import java.io.BufferedWriter;
@@ -22,9 +23,11 @@ import java.util.stream.Collectors;
 public class FileNotificationStore implements NotificationStore {
     private final Path notificationsFile;
     private final Path attemptsFile;
+    private final Path manualResolutionsFile;
     private final JsonCodec jsonCodec;
     private final Map<String, NotificationRequest> notifications = new LinkedHashMap<>();
     private final List<DeliveryAttempt> attempts = new ArrayList<>();
+    private final List<ManualResolution> manualResolutions = new ArrayList<>();
 
     public FileNotificationStore(Path dataDir) throws IOException {
         this(dataDir, new JsonCodec());
@@ -34,6 +37,7 @@ public class FileNotificationStore implements NotificationStore {
         Files.createDirectories(dataDir);
         this.notificationsFile = dataDir.resolve("notifications.jsonl");
         this.attemptsFile = dataDir.resolve("attempts.jsonl");
+        this.manualResolutionsFile = dataDir.resolve("manual-resolutions.jsonl");
         this.jsonCodec = jsonCodec;
         load();
     }
@@ -66,10 +70,19 @@ public class FileNotificationStore implements NotificationStore {
     }
 
     @Override
-    public synchronized List<NotificationRequest> list(DeliveryStatus status, String supplierId) {
+    public synchronized List<NotificationRequest> list(
+            DeliveryStatus status,
+            String supplierId,
+            String businessReferenceId,
+            Instant createdFrom,
+            Instant createdTo) {
         return notifications.values().stream()
                 .filter(notification -> status == null || notification.status() == status)
                 .filter(notification -> isBlank(supplierId) || supplierId.equals(notification.supplierId()))
+                .filter(notification -> isBlank(businessReferenceId)
+                        || businessReferenceId.equals(notification.businessReferenceId()))
+                .filter(notification -> createdFrom == null || !notification.createdAt().isBefore(createdFrom))
+                .filter(notification -> createdTo == null || !notification.createdAt().isAfter(createdTo))
                 .collect(Collectors.toList());
     }
 
@@ -94,6 +107,19 @@ public class FileNotificationStore implements NotificationStore {
                 .collect(Collectors.toList());
     }
 
+    @Override
+    public synchronized void appendManualResolution(ManualResolution resolution) throws IOException {
+        manualResolutions.add(resolution);
+        append(manualResolutionsFile, jsonCodec.manualResolutionLine(resolution));
+    }
+
+    @Override
+    public synchronized List<ManualResolution> manualResolutionsFor(String notificationId) {
+        return manualResolutions.stream()
+                .filter(resolution -> resolution.notificationId().equals(notificationId))
+                .collect(Collectors.toList());
+    }
+
     private void load() throws IOException {
         if (Files.exists(notificationsFile)) {
             for (String line : Files.readAllLines(notificationsFile, StandardCharsets.UTF_8)) {
@@ -107,6 +133,13 @@ public class FileNotificationStore implements NotificationStore {
             for (String line : Files.readAllLines(attemptsFile, StandardCharsets.UTF_8)) {
                 if (!isBlank(line)) {
                     attempts.add(jsonCodec.parseAttemptLine(line));
+                }
+            }
+        }
+        if (Files.exists(manualResolutionsFile)) {
+            for (String line : Files.readAllLines(manualResolutionsFile, StandardCharsets.UTF_8)) {
+                if (!isBlank(line)) {
+                    manualResolutions.add(jsonCodec.parseManualResolutionLine(line));
                 }
             }
         }

@@ -17,16 +17,21 @@ import java.time.ZoneOffset;
 public class RestartRecoveryTest {
     public static void main(String[] args) throws Exception {
         Path dataDir = TestSupport.tempDir("restart");
+        Instant createdAt = Instant.parse("2026-05-29T08:00:00Z");
         FileNotificationStore beforeRestart = new FileNotificationStore(dataDir);
         NotificationService service = TestSupport.service(beforeRestart);
         NotificationRequest notification = service.submitJson(TestSupport.submitJson("http://example.test/notify")).notification();
+        assert notification.retryDeadlineAt().equals(createdAt.plusSeconds(24 * 3600));
 
         FileNotificationStore afterRestart = new FileNotificationStore(dataDir);
+        NotificationRequest reloaded = afterRestart.findById(notification.id()).orElseThrow(AssertionError::new);
+        assert reloaded.retryDeadlineAt().equals(notification.retryDeadlineAt());
+
         DeliveryWorker worker = new DeliveryWorker(
                 afterRestart,
                 new SuccessClient(),
                 new RetryPolicy(),
-                Clock.fixed(Instant.parse("2026-05-29T08:00:00Z"), ZoneOffset.UTC),
+                Clock.fixed(createdAt, ZoneOffset.UTC),
                 Duration.ofMillis(10));
         worker.processOnce();
 
